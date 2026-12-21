@@ -1,0 +1,24 @@
+"""Shared by the generation, scoring and blind-test scripts. Run them from the repo root."""
+import json, os, pathlib
+
+MANIFESTS = pathlib.Path(os.environ.get("MANIFESTS", "data/manifests"))
+SAMPLES = pathlib.Path(os.environ.get("SAMPLES", "outputs/samples"))   # <system>/<item>.wav
+
+
+def heldout():
+    return [json.loads(x) for x in (MANIFESTS / "heldout.jsonl").read_text().splitlines()]
+
+
+def reference():
+    return json.loads((MANIFESTS / "reference.json").read_text())
+
+
+def items(limit=None):
+    """(id, text). New sentences and held-out lines are interleaved so a limit gets both."""
+    new = [(f"new_{i:02d}", t) for i, t in
+           enumerate(pathlib.Path("eval/sentences.txt").read_text().splitlines()) if t.strip()]
+    held = [(f"held_{i:02d}", r["text"]) for i, r in enumerate(heldout())][:12]
+    mixed = []
+    for i in range(max(len(new), len(held))):
+        mixed += new[i:i + 1] + held[i:i + 1]
+    return mixed[:limit]

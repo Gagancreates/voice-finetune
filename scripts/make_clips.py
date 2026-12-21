@@ -1,80 +1,124 @@
 #!/usr/bin/env python3
-"""Cut a mostly-silent recording into speech clips for VoxCPM2.
+"""Cut a recording into 3-15 s speech clips (16 kHz mono WAV, the VoxCPM2 encoder rate).
 
-usage: make_clips.py data/raw/foo.m4a data/clips [--thr -40]
+usage: make_clips.py data/raw/foo.m4a data/clips
 
-Speech regions come from ffmpeg silencedetect. Regions separated by short gaps are
-merged into one clip, so natural pauses survive, up to MAX_LEN. Clips are written as
-16 kHz mono PCM WAV, the VoxCPM2 encoder input rate.
+Speech is found from frame energy, with a threshold set from the file's own noise floor
+and speech level. Pauses up to MERGE_GAP stay inside a clip so pacing survives. Speech
+with no usable pause is split at its quietest point. One gain per file brings it to a
+common loudness without changing its dynamics.
 """
-import argparse, json, pathlib, re, subprocess
+import argparse, json, pathlib, re, subprocess, wave
 
-MIN_REGION = 0.25   # shorter blips are clicks or noise
-MERGE_GAP = 1.2     # keep pauses up to this long inside a clip
+import numpy as np
+
+SR, HOP = 16000, 320            # 20 ms frames
+MIN_REGION, MIN_PAUSE = 0.2, 0.3
+MERGE_GAP = 1.2
 MIN_LEN, MAX_LEN = 3.0, 15.0
-PAD = 0.15          # kept on each side; the docs want trailing silence < 0.5 s
+PAD = 0.15                      # the docs want trailing silence < 0.5 s
+TARGET_LUFS, PEAK_CEIL = -23.0, 0.89
 
 
-def speech_regions(path, thr):
-    err = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-nostats", "-i", path, "-af",
-         f"silencedetect=noise={thr}dB:d=0.3", "-f", "null", "-"],
-        capture_output=True, text=True, check=True).stderr
-    total = float(subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
-        capture_output=True, text=True, check=True).stdout)
-    regions, pos = [], 0.0
-    for kind, t in re.findall(r"silence_(start|end): (-?[0-9.]+)", err):
-        t = max(0.0, float(t))
-        if kind == "start":
-            regions.append((pos, t))
-            pos = total
-        else:
-            pos = t
-    regions.append((pos, total))
-    return [(a, b) for a, b in regions if b - a >= MIN_REGION], total
+def load(path):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(SR),
+                          "-f", "f32le", "-"], capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.float32)
 
 
-def group(regions):
+def loudness(path):
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "ebur128",
+                          "-f", "null", "-"], capture_output=True, text=True, check=True).stderr
+    return float(re.findall(r"I:\s+(-?[0-9.]+) LUFS", err)[-1])
+
+
+def frame_db(x):
+    n = len(x) // HOP
+    rms = np.sqrt((x[:n * HOP].reshape(n, HOP).astype(np.float64) ** 2).mean(1))
+    return 20 * np.log10(rms + 1e-6)
+
+
+def threshold(db):
+    speech = np.percentile(db[db > db.max() - 40], 80)
+    floor = np.percentile(db, 10)
+    return float(np.clip(floor + 10, speech - 30, speech - 15))
+
+
+def regions(db, thr):
+    """Frame ranges of speech, bridging gaps under MIN_PAUSE and dropping blips."""
+    edges = np.flatnonzero(np.diff(np.r_[0, (db > thr).astype(int), 0]))
     out = []
-    for a, b in regions:
-        if out and a - out[-1][1] <= MERGE_GAP and b - out[-1][0] <= MAX_LEN:
+    for a, b in edges.reshape(-1, 2):
+        if out and (a - out[-1][1]) * HOP / SR < MIN_PAUSE:
+            out[-1][1] = int(b)
+        else:
+            out.append([int(a), int(b)])
+    return [r for r in out if (r[1] - r[0]) * HOP / SR >= MIN_REGION]
+
+
+def split_long(a, b, db):
+    limit = int((MAX_LEN - 2 * PAD) * SR / HOP)
+    if b - a <= limit:
+        return [[a, b]]
+    lo = a + int(MIN_LEN * SR / HOP)
+    hi = min(a + limit, b - int(MIN_LEN * SR / HOP))
+    smooth = np.convolve(db, np.ones(5) / 5, "same")
+    cut = lo + int(np.argmin(smooth[lo:hi]))
+    return [[a, cut]] + split_long(cut, b, db)
+
+
+def segment(db):
+    pieces = [p for a, b in regions(db, threshold(db)) for p in split_long(a, b, db)]
+    limit, gap = (MAX_LEN - 2 * PAD) * SR / HOP, MERGE_GAP * SR / HOP
+    out = []
+    for a, b in pieces:
+        if out and a - out[-1][1] <= gap and b - out[-1][0] <= limit:
             out[-1][1] = b
         else:
             out.append([a, b])
     return out
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("src")
-    ap.add_argument("outdir")
-    ap.add_argument("--thr", type=float, default=-40)
-    args = ap.parse_args()
-    out = pathlib.Path(args.outdir)
+def cut(src, outdir):
+    """Write the clips and <stem>.segments.jsonl. Returns the rows."""
+    out, stem = pathlib.Path(outdir), pathlib.Path(src).stem
     out.mkdir(parents=True, exist_ok=True)
-    stem = pathlib.Path(args.src).stem
-
-    regions, total = speech_regions(args.src, args.thr)
-    groups = group(regions)
-    rows, short = [], []
-    for a, b in groups:
-        a, b = max(0.0, a - PAD), min(total, b + PAD)
-        if b - a < MIN_LEN:
-            short.append(b - a)
+    x = load(src)
+    db = frame_db(x)
+    segs, pad = segment(db), int(PAD * SR)
+    gain = 10 ** ((TARGET_LUFS - loudness(src)) / 20)
+    rows, short, prev_end = [], 0.0, 0
+    for i, (a, b) in enumerate(segs):
+        nxt = segs[i + 1][0] * HOP if i + 1 < len(segs) else len(x)
+        # Pad, but never past the midpoint of the gap, so neighbours don't share audio.
+        s = max(a * HOP - pad, (prev_end + a * HOP) // 2)
+        e = min(b * HOP + pad, (b * HOP + nxt) // 2)
+        prev_end = b * HOP
+        dur = (e - s) / SR
+        if dur < MIN_LEN:
+            short += dur
             continue
-        dst = out / f"{stem}_{len(rows):03d}.wav"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", args.src, "-ss", f"{a:.3f}",
-                        "-t", f"{b - a:.3f}", "-ac", "1", "-ar", "16000",
-                        "-c:a", "pcm_s16le", str(dst)], check=True)
-        rows.append({"audio": str(dst), "start": round(a, 2), "duration": round(b - a, 2)})
+        clip = x[s:e] * gain
+        peak = np.abs(clip).max()
+        if peak > PEAK_CEIL:
+            clip = clip * (PEAK_CEIL / peak)
+        path = out / f"{stem}_{len(rows):03d}.wav"
+        with wave.open(str(path), "wb") as w:
+            w.setparams((1, 2, SR, 0, "NONE", ""))
+            w.writeframes((clip * 32767).astype("<i2").tobytes())
+        rows.append({"audio": str(path), "start": round(s / SR, 3), "duration": round(dur, 3)})
     with open(out / f"{stem}.segments.jsonl", "w") as f:
         f.writelines(json.dumps(r) + "\n" for r in rows)
-    for r in rows:
-        print(f"{r['audio']}  start={r['start']:.1f}  {r['duration']:.1f}s")
-    print(f"kept {len(rows)} clips, {sum(r['duration'] for r in rows):.0f}s; "
-          f"dropped {len(short)} under {MIN_LEN}s, {sum(short):.0f}s; source {total:.0f}s")
+    kept = sum(r["duration"] for r in rows)
+    print(f"{stem}: {len(rows)} clips, {kept / 60:.1f} min kept, {short:.0f}s of fragments "
+          f"under {MIN_LEN:.0f}s dropped, source {len(x) / SR / 60:.1f} min, "
+          f"threshold {threshold(db):.0f} dB, clipped samples {(np.abs(x) > 0.999).sum()}")
+    return rows
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("src")
+    ap.add_argument("outdir")
+    a = ap.parse_args()
+    cut(a.src, a.outdir)

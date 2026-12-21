@@ -1,0 +1,14 @@
+#!/bin/bash
+# usage: gpu/train.sh 5|10|20|full      from the repo root
+# Rerunning resumes from the last checkpoint.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+size=${1:?size: 5, 10, 20 or full}
+M=${MANIFESTS:-data/manifests}
+OUT=outputs/lora_$size
+[ -f "$M/train_$size.jsonl" ] || { echo "no $M/train_$size.jsonl, run scripts/prep.py"; exit 1; }
+mkdir -p "$OUT"
+sed -e "s#@MODEL@#models/VoxCPM2#; s#@TRAIN@#$M/train_$size.jsonl#; s#@VAL@#$M/val.jsonl#; s#@OUT@#$OUT#" \
+  conf/lora.yaml >"$OUT/config.yaml"
+for f in "train_$size" val; do .venv/bin/voxcpm validate --manifest "$M/$f.jsonl"; done
+.venv/bin/python VoxCPM/scripts/train_voxcpm_finetune.py --config_path "$OUT/config.yaml"

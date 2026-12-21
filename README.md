@@ -1,41 +1,60 @@
 # voice-finetune
 
-LoRA fine-tune of VoxCPM2 on one speaker, matching voice, Indian English accent and pacing.
+Fine-tune VoxCPM2 on one voice (Indian English, natural pacing) with LoRA, and measure how
+much it adds over zero-shot cloning and how much audio that takes.
 
-## Data plan
+## 1. Record
 
-| Part | Length | Use |
+| File in `data/raw/` | What | Length |
 |---|---|---|
-| Free talk | 35 min | train, with 2 min held out |
-| Conversation | 10 min | train |
-| Read script (`notes/reading-script.md`, part 1) | 10 min | train |
-| Emotion lines (part 2) | 5 min | train |
+| `free*.m4a` | talking freely, no script | 35 min |
+| `convo*.m4a` | your side of a conversation | 10 min |
+| `script*.m4a` | `notes/reading-script.md` part 1 | 10 min |
+| `emotion_excited.m4a`, `emotion_calm.m4a`, `emotion_annoyed.m4a` | part 2, one file per mood | 5 min total |
 
-The Meet recording is a small extra: 17 min long, about 100 s of usable clips.
+## 2. Prepare (Mac)
 
-## Layout
+```bash
+scripts/get_whisper.sh      # once, 3.1 GB
+python3 scripts/prep.py     # cut, transcribe, hold out 2 min, write manifests
+python3 scripts/review.py   # fix transcripts at http://localhost:8765
+python3 scripts/prep.py     # rebuild manifests with the fixes
+```
 
-- `data/raw/` original recordings, never edited
-- `data/clips/` cut clips and manifests
-- `data/heldout/` 2 min of free talk, never trained on
-- `scripts/` data prep
-- `notes/` reading script and decisions
+Needs ffmpeg, whisper.cpp and numpy. Audio never leaves the machine in this step.
 
-Audio is git-ignored.
+## 3. Train (rented GPU, 24 GB, e.g. RTX 4090)
 
-## Audio rules (from the VoxCPM docs)
+Copy the repo with `data/clips`, `data/manifests` and `data/heldout` to the box, then:
 
-- 16 kHz mono WAV. The VoxCPM2 encoder takes 16 kHz; its decoder outputs 48 kHz.
-- 3–30 s per clip is the documented range. We cap at 15 s.
-- Trailing silence under 0.5 s, or generation may not stop.
-- Transcripts must match the audio exactly, fillers included.
-- JSONL manifest with `audio` and `text`; `ref_audio` on 30–50% of rows.
+```bash
+gpu/setup.sh --bakeoff      # drop --bakeoff to skip Qwen3-TTS and ZONOS3-Mini
+gpu/run_all.sh --bakeoff
+```
 
-Source: https://voxcpm.readthedocs.io/en/latest/finetuning/finetune.html
+This makes zero-shot samples, trains on 5, 10, 20 and all minutes with identical settings,
+samples every checkpoint and prints a score table. Copy `outputs/` back and shut the box down.
 
-## Steps
+## 4. Judge
 
-1. `python3 scripts/make_clips.py data/raw/<file> data/clips`
-2. Transcribe with Whisper, then correct by ear
-3. Build the train manifest
-4. Train the LoRA and compare against held-out audio
+Listen to `outputs/samples/`, pick the best checkpoint, then build a blind test for friends:
+
+```bash
+python3 eval/blind_test.py build zeroshot_ref_text lora_full_s0075_ref
+```
+
+The blind test decides. `eval/score.py` (speaker similarity, WER, words per second) is a check.
+Picking a checkpoint and scoring it on the same sentences flatters the LoRA a little, so judge
+the final comparison on sentences you did not use to pick.
+
+## Choices
+
+- **16 kHz clips:** the VoxCPM2 encoder takes 16 kHz and its decoder outputs 48 kHz.
+- **3-15 s clips, trailing silence under 0.5 s:** the docs give 3-30 s, and long trailing
+  silence is the usual cause of speech that never stops.
+- **Rank 32, 300 steps, checkpoint every 25:** 32 is the docs' value for speaker cloning. They
+  suggest 1-3 epochs and warn of early overfitting, so expect an early checkpoint to win.
+- **Emotion clips** are labelled `(excited)text`, VoxCPM2's own style syntax.
+- **Audio and models are git-ignored.**
+
+Docs: https://voxcpm.readthedocs.io/en/latest/finetuning/finetune.html

@@ -197,7 +197,7 @@ Take care, get some sleep, and I'll see you tomorrow.
 
 ## Part 2: Emotions (about 5 minutes)
 
-Read the **whole list once** in each mood, so three passes in total. Before each pass, say its name out loud ("excited", "calm", "annoyed") and pause. Overdo it a little, because it always sounds flatter on the recording.
+Read the **whole list once** in each mood, so three passes in total. Record **each mood as its own file**. Overdo it a little, because it always sounds flatter on the recording.
 
 - **Pass 1, excited:** you just got great news and can't wait to tell someone.
 - **Pass 2, calm:** it's late, and you're reassuring a friend.

@@ -7,9 +7,7 @@
 *.mov
 *.mp4
 *.qta
-data/raw/*
-data/clips/*
-data/heldout/*
+data/*/*
 !data/**/.gitkeep
 # models
 models/
@@ -17,5 +15,7 @@ models/
 *.safetensors
 *.ckpt
 __pycache__/
-.venv/
+outputs/
+VoxCPM/
+.venv*/
 .DS_Store
