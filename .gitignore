@@ -1,0 +1,21 @@
+# audio stays local
+*.wav
+*.m4a
+*.mp3
+*.flac
+*.aac
+*.mov
+*.mp4
+*.qta
+data/raw/*
+data/clips/*
+data/heldout/*
+!data/**/.gitkeep
+# models
+models/
+*.bin
+*.safetensors
+*.ckpt
+__pycache__/
+.venv/
+.DS_Store
