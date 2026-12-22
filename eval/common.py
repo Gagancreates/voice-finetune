@@ -14,7 +14,11 @@ def reference():
 
 
 def items(limit=None):
-    """(id, text). New sentences and held-out lines are interleaved so a limit gets both."""
+    """(id, text). New sentences and held-out lines are interleaved so a limit gets both.
+    ITEMS=path/to/file.tsv (id<TAB>text per line) replaces them, for one-off clips."""
+    if os.environ.get("ITEMS"):
+        rows = pathlib.Path(os.environ["ITEMS"]).read_text().splitlines()
+        return [tuple(r.split("\t", 1)) for r in rows if r.strip()][:limit]
     new = [(f"new_{i:02d}", t) for i, t in
            enumerate(pathlib.Path("eval/sentences.txt").read_text().splitlines()) if t.strip()]
     held = [(f"held_{i:02d}", r["text"]) for i, r in enumerate(heldout())][:12]

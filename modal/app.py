@@ -156,6 +156,26 @@ def bakeoff_qwen(samples: str = "outputs/samples"):
     sh("python eval/bakeoff.py qwen", SAMPLES=samples)
 
 
+@app.function(image=voxcpm_image, gpu=GPU, volumes={V: vol}, timeout=3600)
+def zeroshot_items(items: str, samples: str):
+    """Base VoxCPM2 zero-shot (same reference clip and settings as the bake-off) on a TSV of lines."""
+    vol.reload()
+    sh("python eval/generate.py zeroshot", SAMPLES=samples, ITEMS=items)
+
+
+@app.function(image=qwen_image, gpu=GPU, volumes={V: vol}, timeout=3600)
+def qwen_items(items: str, samples: str):
+    vol.reload()
+    sh("python eval/bakeoff.py qwen", SAMPLES=samples, ITEMS=items)
+
+
+@app.local_entrypoint()
+def oneoff(items: str = "eval/opening.tsv", samples: str = "outputs/samples_oneoff"):
+    """modal run modal/app.py::oneoff  ->  <samples>/zeroshot_ref_text and <samples>/zeroshot_qwen on the volume"""
+    a, b = zeroshot_items.spawn(items, samples), qwen_items.spawn(items, samples)
+    a.get(); b.get()
+
+
 @app.function(image=zonos_image, gpu=GPU, volumes={V: vol}, timeout=3600)
 def bakeoff_zonos():
     vol.reload()
