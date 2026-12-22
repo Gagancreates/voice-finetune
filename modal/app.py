@@ -136,6 +136,15 @@ def train(size: str, repo: str, conf: str = "conf/lora.yaml", gen: str = "--limi
 
 
 @app.function(image=voxcpm_image, gpu=GPU, volumes={V: vol}, timeout=3600)
+def say(text: str, name: str, lora: str = "outputs/lora_full_noref/ckpt/step_0000500"):
+    vol.reload()
+    p = pathlib.Path(V, "data/say", f"{name}.txt")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+    sh(f"python eval/say.py --lora {lora} --text data/say/{name}.txt --out outputs/say/{name}")
+
+
+@app.function(image=voxcpm_image, gpu=GPU, volumes={V: vol}, timeout=3600)
 def gen_lora(args: str, samples: str):
     vol.reload()
     sh(f"python eval/generate.py lora {args}", SAMPLES=samples)
@@ -249,6 +258,12 @@ def pipeline(stages: list, sizes: list, repo: str):
     if "score" in stages:
         score.remote()
     print("done" if not failed else f"failed: {failed}")
+
+
+@app.local_entrypoint()
+def speak(file: str, name: str = "test"):
+    """modal run modal/app.py::speak --file data/say/test.txt --name test"""
+    say.remote((ROOT / file).read_text(), name)
 
 
 @app.local_entrypoint()
