@@ -15,6 +15,8 @@ import numpy as np
 SR, HOP = 16000, 320            # analysis rate, 20 ms frames
 OUT_SR = 48000                  # clips keep full quality; VoxCPM2's loader resamples to 16 kHz itself
 K = OUT_SR // SR
+# Light cleanup gagan picked (version B, 2026-12-22): rumble filter + gentle noise reduction.
+CLEAN = "highpass=f=70,afftdn=nr=8:nf=-60:tn=1"
 MIN_REGION, MIN_PAUSE = 0.2, 0.3
 MERGE_GAP = 1.2
 MIN_LEN, MAX_LEN = 3.0, 15.0
@@ -23,8 +25,8 @@ PAD = 0.15                      # the docs want trailing silence < 0.5 s
 TARGET_LUFS, PEAK_CEIL = -23.0, 0.89
 
 
-def load(path, sr=SR):
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(sr),
+def load(path, sr=SR, af="anull"):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(sr), "-af", af,
                           "-f", "f32le", "-"], capture_output=True, check=True).stdout
     return np.frombuffer(raw, np.float32)
 
@@ -91,7 +93,7 @@ def cut(src, outdir, squeeze=False):
     out, stem = pathlib.Path(outdir), pathlib.Path(src).stem
     out.mkdir(parents=True, exist_ok=True)
     x = load(src)
-    hq = load(src, OUT_SR)
+    hq = load(src, OUT_SR, CLEAN)     # cut points still come from the untouched audio
     db = frame_db(x)
     segs, pad = segment(db), int(PAD * SR)
     gain = 10 ** ((TARGET_LUFS - loudness(src)) / 20)

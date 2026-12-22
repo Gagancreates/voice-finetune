@@ -15,7 +15,7 @@ Writes to data/manifests:
 """
 import argparse, json, os, pathlib, random, re, subprocess, sys
 
-from make_clips import cut
+from make_clips import CLEAN, cut
 from transcribe import transcribe
 
 EXT = {".m4a", ".wav", ".mov", ".mp4", ".aac", ".flac", ".qta", ".mp3", ".aif", ".aiff", ".aifc", ".caf"}
@@ -105,7 +105,7 @@ def main():
     for r in held:
         dst = held_dir / pathlib.Path(r["audio"]).name
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(r["start"]), "-t", str(r["duration"]),
-                        "-i", r["src"], "-ac", "1", "-ar", "48000", str(dst)], check=True)
+                        "-i", r["src"], "-af", CLEAN, "-ac", "1", "-ar", "48000", str(dst)], check=True)
         r["original"] = str(dst)
     dump(out / "heldout.jsonl", [{k: r[k] for k in ("audio", "text", "duration", "original")} for r in held])
     # The trainer resolves audio paths against the manifest's own folder.
