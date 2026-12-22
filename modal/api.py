@@ -74,16 +74,25 @@ class Voice:
                 out = raw
             return out.read_bytes()
 
-    @modal.fastapi_endpoint(method="POST", requires_proxy_auth=True)
-    def tts(self, body: dict):
+    def _http(self, body: dict, variant: str):
         from fastapi import HTTPException
         from fastapi.responses import Response
         try:
-            audio = self.speak.local(body.get("text", ""), body.get("variant", "default"),
+            audio = self.speak.local(body.get("text", ""), variant,
                                      float(body.get("wps", 3.2)), int(body.get("seed", 2000)))
         except ValueError as e:
             raise HTTPException(400, str(e))
         return Response(audio, media_type="audio/wav")
+
+    @modal.fastapi_endpoint(method="POST", requires_proxy_auth=True)
+    def tts(self, body: dict):
+        """Default model (run 3, step 1500), or any variant via body["variant"]."""
+        return self._http(body, body.get("variant", "default"))
+
+    @modal.fastapi_endpoint(method="POST", requires_proxy_auth=True)
+    def tts_1000(self, body: dict):
+        """Always the run 2, step 1000 model."""
+        return self._http(body, "run2-step1000")
 
 
 @app.local_entrypoint()
