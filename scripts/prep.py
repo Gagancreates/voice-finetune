@@ -72,7 +72,7 @@ def main():
             for old in clips.glob(f"{p.stem}_[0-9][0-9][0-9].wav"):
                 old.unlink()
             draft.unlink(missing_ok=True)
-            cut(p, clips)
+            cut(p, clips, squeeze=bool(re.match(r"(script|emotion_)", p.name)))
         if not draft.exists():
             transcribe(seg)
         rows = load(clips, p.stem)

@@ -16,6 +16,7 @@ SR, HOP = 16000, 320            # 20 ms frames
 MIN_REGION, MIN_PAUSE = 0.2, 0.3
 MERGE_GAP = 1.2
 MIN_LEN, MAX_LEN = 3.0, 15.0
+SQUEEZE_GAP = 4.0                 # longest pause squeeze will join across
 PAD = 0.15                      # the docs want trailing silence < 0.5 s
 TARGET_LUFS, PEAK_CEIL = -23.0, 0.89
 
@@ -79,26 +80,40 @@ def segment(db):
     return out
 
 
-def cut(src, outdir):
-    """Write the clips and <stem>.segments.jsonl. Returns the rows."""
+def cut(src, outdir, squeeze=False):
+    """Write the clips and <stem>.segments.jsonl. Returns the rows.
+
+    squeeze joins lines that are too short on their own (script and emotion reads, with
+    their 2 s pauses) into one clip with a natural 0.3 s gap. Free talk is left as spoken.
+    """
     out, stem = pathlib.Path(outdir), pathlib.Path(src).stem
     out.mkdir(parents=True, exist_ok=True)
     x = load(src)
     db = frame_db(x)
     segs, pad = segment(db), int(PAD * SR)
     gain = 10 ** ((TARGET_LUFS - loudness(src)) / 20)
-    rows, short, prev_end = [], 0.0, 0
+    spans, prev_end = [], 0
     for i, (a, b) in enumerate(segs):
         nxt = segs[i + 1][0] * HOP if i + 1 < len(segs) else len(x)
         # Pad, but never past the midpoint of the gap, so neighbours don't share audio.
-        s = max(a * HOP - pad, (prev_end + a * HOP) // 2)
-        e = min(b * HOP + pad, (b * HOP + nxt) // 2)
+        spans.append((max(a * HOP - pad, (prev_end + a * HOP) // 2), min(b * HOP + pad, (b * HOP + nxt) // 2)))
         prev_end = b * HOP
-        dur = (e - s) / SR
+    groups = []
+    for s, e in spans:
+        g = groups[-1] if groups else None
+        size = sum(b - a for a, b in g) if g else 0
+        if (squeeze and g and size < (MIN_LEN + 1) * SR and s - g[-1][1] <= SQUEEZE_GAP * SR
+                and size + e - s <= MAX_LEN * SR):
+            g.append((s, e))
+        else:
+            groups.append([(s, e)])
+    rows, short = [], 0.0
+    for g in groups:
+        clip = np.concatenate([x[s:e] for s, e in g]) * gain
+        dur = len(clip) / SR
         if dur < MIN_LEN:
             short += dur
             continue
-        clip = x[s:e] * gain
         peak = np.abs(clip).max()
         if peak > PEAK_CEIL:
             clip = clip * (PEAK_CEIL / peak)
@@ -106,7 +121,10 @@ def cut(src, outdir):
         with wave.open(str(path), "wb") as w:
             w.setparams((1, 2, SR, 0, "NONE", ""))
             w.writeframes((clip * 32767).astype("<i2").tobytes())
-        rows.append({"audio": str(path), "start": round(s / SR, 3), "duration": round(dur, 3)})
+        row = {"audio": str(path), "start": round(g[0][0] / SR, 3), "duration": round(dur, 3)}
+        if len(g) > 1:
+            row["joined"] = len(g)
+        rows.append(row)
     with open(out / f"{stem}.segments.jsonl", "w") as f:
         f.writelines(json.dumps(r) + "\n" for r in rows)
     kept = sum(r["duration"] for r in rows)
@@ -120,5 +138,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("src")
     ap.add_argument("outdir")
+    ap.add_argument("--squeeze", action="store_true")
     a = ap.parse_args()
-    cut(a.src, a.outdir)
+    cut(a.src, a.outdir, a.squeeze)
