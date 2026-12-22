@@ -1,8 +1,20 @@
 Okay, so I looked at it again this morning, and I think we've been solving the wrong problem.
 Wait, are you telling me it was working the whole time?
-Honestly, I don't know. Give me a day, and I'll come back with a proper answer.
-We cut the training time from forty minutes to about six, and the results are basically the same.
-Can you send me the link before the meeting starts? I can't find it anywhere.
+Um, honestly, I don't know. Give me a day, and I'll come back with a proper answer.
+We cut the training time from forty minutes to about six, and the results are, uh, basically the same.
+Can you send me the link before the meeting starts? I can't find it anywhere, yaar.
 That's amazing! I really didn't think we'd get it done this week.
-The thing about good tools is that you stop noticing them, and that's exactly when you know they're working.
+So, uh, the thing is, like, nobody actually reads the documentation, right?
 Um, let me think. Maybe we try the smaller model first, and only scale up if we have to.
+I was stuck in traffic for, like, two hours, and by the time I reached, the whole thing was over.
+Hmm, no, no, that's not what I meant. I'm saying we should, uh, test it properly before we ship.
+You know what, let's just order biryani and figure this out after lunch.
+Ah, okay, okay, now it makes sense. I was looking at the wrong file the entire time.
+The thing about good tools is that you stop noticing them, and that's exactly when you know they're working.
+Uh, I mean, it's not bad, but it's not, like, great either, you know?
+Bro, the server went down at three in the morning, and obviously my phone was on silent.
+So basically what happened was, um, the API changed and nobody told us.
+I don't think that's fair. We spent weeks on this, and they just, they just dropped it.
+Honestly, if it works on my laptop, it should work on the server. That's the whole point, no?
+Wait, wait, wait. Say that again? The bill was how much?
+Anyway, uh, I'll send you the notes tonight, and we can, um, discuss it tomorrow morning.
