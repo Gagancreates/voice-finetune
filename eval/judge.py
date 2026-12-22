@@ -94,6 +94,9 @@ def main():
 
     new_text = {f"new_{i:02d}": t for i, t in
                 enumerate(t for t in pathlib.Path(a.sentences).read_text().splitlines() if t.strip())}
+    pf = pathlib.Path("eval/paragraphs.txt")
+    new_text.update({f"para_{i:02d}": t for i, t in
+                     enumerate(t for t in (pf.read_text().splitlines() if pf.exists() else []) if t.strip())})
     held = heldout()
     held_text = {f"held_{i:02d}": r["text"] for i, r in enumerate(held)}
 

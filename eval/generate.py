@@ -16,6 +16,9 @@ from voxcpm.core import VoxCPM
 from common import SAMPLES, items, reference
 
 
+PACE = None
+
+
 def run(model, system, todo, **kw):
     for i, (name, text) in enumerate(todo):
         dst = SAMPLES / system / f"{name}.wav"
@@ -24,6 +27,11 @@ def run(model, system, todo, **kw):
         dst.parent.mkdir(parents=True, exist_ok=True)
         wav = model.generate(text=text, cfg_value=2.0, inference_timesteps=10, seed=1000 + i, **kw)
         sf.write(dst, wav, model.tts_model.sample_rate)
+        if PACE:
+            from pace import pace
+            out = SAMPLES / f"{system}_paced" / f"{name}.wav"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            pace(dst, out, text, PACE)
     print("done", system, flush=True)
 
 
@@ -37,10 +45,13 @@ def main():
     ap.add_argument("--new-only", action="store_true", help="only the never-spoken sentences")
     ap.add_argument("--noref-only", action="store_true")
     ap.add_argument("--ref-only", action="store_true")
+    ap.add_argument("--wps", type=float, help="also write a copy paced to this many words/s")
     a = ap.parse_args()
+    global PACE
+    PACE = a.wps
     ref, todo = reference(), items(a.limit)
     if a.new_only:
-        todo = [t for t in items() if t[0].startswith("new_")][:a.limit]
+        todo = [t for t in items() if t[0].startswith(("new_", "para_"))][:a.limit]
     if a.mode == "zeroshot":
         model = VoxCPM.from_pretrained(a.model, load_denoiser=False, optimize=False)
         run(model, "zeroshot_ref", todo, reference_wav_path=ref["audio"])

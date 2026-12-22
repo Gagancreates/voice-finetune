@@ -18,7 +18,10 @@ def items(limit=None):
     new = [(f"new_{i:02d}", t) for i, t in
            enumerate(pathlib.Path("eval/sentences.txt").read_text().splitlines()) if t.strip()]
     held = [(f"held_{i:02d}", r["text"]) for i, r in enumerate(heldout())][:12]
+    para_file = pathlib.Path("eval/paragraphs.txt")
+    paras = [(f"para_{i:02d}", t) for i, t in
+             enumerate(para_file.read_text().splitlines() if para_file.exists() else []) if t.strip()]
     mixed = []
     for i in range(max(len(new), len(held))):
         mixed += new[i:i + 1] + held[i:i + 1]
-    return mixed[:limit]
+    return (mixed + paras)[:limit]

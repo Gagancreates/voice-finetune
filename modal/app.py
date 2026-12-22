@@ -260,6 +260,39 @@ def pipeline(stages: list, sizes: list, repo: str):
     print("done" if not failed else f"failed: {failed}")
 
 
+R3 = "outputs/samples_r3"
+
+
+@app.function(image=voxcpm_image, timeout=10 * 3600)
+def run3(repo: str):
+    """2000-step no-clip LoRA on 23 min, paced to 3.2 words/s, judged on new sentences and paragraphs
+    beside run 2's step 1000 (the current best) and Qwen3 with a clip."""
+    calls = [("lora_full_noref_r3", train.spawn("full_noref_r3", repo, "conf/lora_run3.yaml",
+                                                 "--new-only --noref-only --wps 3.2", R3)),
+             ("run 2 step 1000", gen_lora.spawn("--run outputs/lora_full_noref --steps 1000 --new-only "
+                                                "--noref-only --wps 3.2", R3)),
+             ("qwen", bakeoff_qwen.spawn(R3))]
+    failed = []
+    for name, c in calls:
+        try:
+            c.get()
+            print("finished", name, flush=True)
+        except Exception as e:
+            failed.append(name)
+            print("FAILED", name, repr(e), flush=True)
+    judge.remote(f"--items new_ para_ --out {R3}/judge.json", R3)
+    print("done" if not failed else f"failed: {failed}")
+
+
+@app.local_entrypoint()
+def third():
+    """modal run --detach modal/app.py::third"""
+    with vol.batch_upload(force=True) as b:
+        b.put_file(ROOT / "data/manifests/train_full_noref.jsonl", "/data/manifests/train_full_noref_r3.jsonl")
+    call = run3.spawn(HF_REPO)
+    print(f"Started run 3 on Modal ({call.object_id}). The Mac can sleep now.")
+
+
 @app.local_entrypoint()
 def speak(file: str, name: str = "test", lora: str = "outputs/lora_full_noref/ckpt/step_0001000"):
     """modal run modal/app.py::speak --file data/say/test.txt --name test [--lora ...]"""
