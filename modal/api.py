@@ -6,7 +6,7 @@
   curl -X POST "$URL" -H "Modal-Key: $KEY" -H "Modal-Secret: $SECRET" \
        -H "Content-Type: application/json" -d '{"text": "So, um, hi."}' -o out.wav
 
-Body: {"text": str, "variant": "default" | "run2-step1000", "wps": 3.2 (0 = model's own pace), "seed": int}
+Body: {"text": str, "variant": "1000" (default) | "1500", "wps": 3.2 (0 = model's own pace), "seed": int}
 Returns a 48 kHz mono wav. The endpoint needs a Modal proxy auth token (Modal-Key / Modal-Secret headers).
 The container sleeps after 5 idle minutes, so the first call after that takes extra time.
 """
@@ -21,7 +21,8 @@ import modal
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 VOXCPM_COMMIT = "300e4260b509066151d623dc9c0aa922cf82232b"
-REPO = "Eunice-Labs/gagan-voice-voxcpm2"
+REPOS = {"1000": "Eunice-Labs/gagan-voice-voxcpm2-1000",   # default: run 2, step 1000
+         "1500": "Eunice-Labs/gagan-voice-voxcpm2-1500"}   # run 3, step 1500
 GPU = os.environ.get("GPU", "L4")
 V = "/vol"
 vol = modal.Volume.from_name("voice-finetune")
@@ -44,25 +45,26 @@ class Voice:
         from huggingface_hub import snapshot_download
         from voxcpm.core import VoxCPM
         sys.path.insert(0, "/app")
-        self.lora = pathlib.Path(snapshot_download(REPO))
+        self.lora = {k: snapshot_download(r) for k, r in REPOS.items()}
         self.model = VoxCPM.from_pretrained(f"{V}/models/VoxCPM2", load_denoiser=False, optimize=False,
-                                            lora_weights_path=str(self.lora))
-        self.variant = "default"
+                                            lora_weights_path=self.lora["1000"])
+        self.variant = "1000"
 
     def _use(self, variant):
         if variant != self.variant:
-            self.model.load_lora(str(self.lora if variant == "default" else self.lora / variant))
+            self.model.load_lora(self.lora[variant])
             self.variant = variant
 
     @modal.method()
-    def speak(self, text: str, variant: str = "default", wps: float = 3.2, seed: int = 2000) -> bytes:
+    def speak(self, text: str, variant: str = "1000", wps: float = 3.2, seed: int = 2000) -> bytes:
         import soundfile as sf
         from pace import pace
         text = text.strip()
         if not text or len(text) > MAX_CHARS:
             raise ValueError(f"text must be 1 to {MAX_CHARS} characters")
-        if variant not in ("default", "run2-step1000"):
-            raise ValueError("variant must be 'default' or 'run2-step1000'")
+        variant = str(variant)
+        if variant not in REPOS:
+            raise ValueError("variant must be '1000' or '1500'")
         self._use(variant)
         wav = self.model.generate(text=text, cfg_value=2.0, inference_timesteps=10, seed=seed)
         with tempfile.TemporaryDirectory() as d:
@@ -86,16 +88,16 @@ class Voice:
 
     @modal.fastapi_endpoint(method="POST", requires_proxy_auth=True)
     def tts(self, body: dict):
-        """Default model (run 3, step 1500), or any variant via body["variant"]."""
-        return self._http(body, body.get("variant", "default"))
+        """Default model (run 2, step 1000), or the other via body["variant"] = "1500"."""
+        return self._http(body, body.get("variant", "1000"))
 
     @modal.fastapi_endpoint(method="POST", requires_proxy_auth=True)
-    def tts_1000(self, body: dict):
-        """Always the run 2, step 1000 model."""
-        return self._http(body, "run2-step1000")
+    def tts_1500(self, body: dict):
+        """Always the run 3, step 1500 model."""
+        return self._http(body, "1500")
 
 
 @app.local_entrypoint()
-def main(text: str, out: str = "out.wav", variant: str = "default", wps: float = 3.2):
+def main(text: str, out: str = "out.wav", variant: str = "1000", wps: float = 3.2):
     pathlib.Path(out).write_bytes(Voice().speak.remote(text, variant, wps))
     print("wrote", out)

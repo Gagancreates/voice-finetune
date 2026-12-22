@@ -3,9 +3,9 @@
 #   scripts/voice.sh "Any text, apostrophes're fine." [out.wav]
 #   pbpaste | scripts/voice.sh - [out.wav]        # text from the clipboard
 set -euo pipefail
-#   MODEL=1000 scripts/voice.sh "..."              # the run 2, step 1000 model
+#   MODEL=1500 scripts/voice.sh "..."              # the run 3, step 1500 model (default is step 1000)
 URL=https://gagancreates--gagan-voice-voice-tts.us-east.modal.run
-[ "${MODEL:-}" = "1000" ] && URL=https://gagancreates--gagan-voice-voice-tts-1000.us-east.modal.run
+[ "${MODEL:-}" = "1500" ] && URL=https://gagancreates--gagan-voice-voice-tts-1500.us-east.modal.run
 text="$1"; [ "$text" = "-" ] && text="$(cat)"
 out="${2:-me.wav}"
 python3 -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$text" |

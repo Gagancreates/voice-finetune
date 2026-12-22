@@ -6,19 +6,18 @@ language: en
 tags: [lora, voice-cloning, tts, indian-english]
 ---
 
-# Gagan's voice: VoxCPM2 LoRA
+# Gagan's voice: VoxCPM2 LoRA (Run 2, step 1000)
 
 A LoRA on [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) that speaks in Gagan's voice, accent (Indian English) and delivery.
 **No reference clip is needed at inference:** the voice is in the weights.
 
-## Variants
+## This model
 
-| Path | What it is | Blind rating | Auto-eval likeness |
-|---|---|---|---|
-| `/` (default) | Run 3, step 1500 | 8.5 / 10 | **0.883** |
-| `run2-step1000/` | Run 2, step 1000 | 8.5 / 10 | 0.853 |
+Run 2, step 1000. Blind rating 8.5 / 10, auto-eval likeness 0.853. Preferred by ear on long, casual speech (won twice); the recommended default.
 
-Both are meant to be used **paced to 3.2 words/s** (see below). For reference, Qwen3-TTS zero-shot *with* a reference clip
+Sibling model: [Eunice-Labs/gagan-voice-voxcpm2-1500](https://huggingface.co/Eunice-Labs/gagan-voice-voxcpm2-1500).
+
+Meant to be used **paced to 3.2 words/s** (see below). For reference, Qwen3-TTS zero-shot *with* a reference clip
 scored 7.5 / 10 and 0.892 likeness in the same test.
 
 ## Use
@@ -26,7 +25,6 @@ scored 7.5 / 10 and 0.892 likeness in the same test.
 ```bash
 pip install voxcpm soundfile librosa huggingface_hub   # and ffmpeg on PATH
 python speak.py "So, um, last weekend I finally fixed the old bike." out.wav
-python speak.py "..." out.wav --variant run2-step1000
 ```
 
 Or directly:
@@ -53,7 +51,8 @@ The model says exactly what's written. It does **not** add "um", "uh" or "like" 
 - **Data:** ~23 min of Gagan reading a script plus free talk, recorded at 48 kHz, lightly denoised (highpass 70 Hz + `afftdn`), Whisper-transcribed and hand-checked.
 - **LoRA:** r = 32, alpha = 32, on q/k/v/o of both the LM and the DiT. lr 2e-4, warmup 50, batch as in the VoxCPM LoRA recipe.
 - **No reference audio in training,** so the model learns the voice itself rather than copying a prompt clip.
-- **Run 2:** 1000 steps. **Run 3:** 2000 steps, checkpoints every 250; step 1500 scored best, later steps slightly worse.
+- **Run 2:** 1000 steps. **Run 3:** 2000 steps, checkpoints every 250; step 1500 scored best on auto-eval, later steps slightly worse.
+- **Why step 1000 is the default:** the two tied in blind tests on scripted paragraphs, but on Gagan's own long, casual text step 1000 won by ear twice. Auto-eval scores short and scripted lines and missed this.
 
 ## Evaluation
 
