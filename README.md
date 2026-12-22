@@ -23,7 +23,18 @@ python3 scripts/prep.py     # rebuild manifests with the fixes
 
 Needs ffmpeg, whisper.cpp and numpy. Audio never leaves the machine in this step.
 
-## 3. Train (rented GPU, 24 GB, e.g. RTX 4090)
+## 3. Train on Modal (default)
+
+```bash
+MODAL_PROFILE=gagan modal run modal/app.py
+MODAL_PROFILE=gagan modal volume get voice-finetune outputs ./outputs
+```
+
+Runs zero-shot, the bake-off, four LoRAs in parallel and scoring on L40S GPUs. LoRA checkpoints
+(weights and config only) go to the private Hugging Face repo `Eunice-Labs/voice-finetune-lora`
+as they are saved; that needs a Modal secret `huggingface` with `HF_TOKEN`.
+
+## 3b. Train on any rented GPU (24 GB, e.g. RTX 4090)
 
 Copy the repo with `data/clips`, `data/manifests` and `data/heldout` to the box, then:
 

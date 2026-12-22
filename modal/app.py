@@ -4,6 +4,10 @@
   modal run modal/app.py --only zeroshot  one stage: upload, zeroshot, bakeoff, train, score
   modal volume get voice-finetune outputs ./outputs    copy results back
 
+Run with MODAL_PROFILE=gagan so it lands in gagan's own workspace. LoRA checkpoints are pushed
+to the private Hugging Face repo HF_REPO as they are saved; that needs a Modal secret named
+"huggingface" holding HF_TOKEN (a write token). Recordings never go to Hugging Face.
+
 Everything lives in the Modal volume "voice-finetune": model weights, data, checkpoints and
 samples. Delete it with `modal volume delete voice-finetune` when you are done.
 """
@@ -17,6 +21,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 VOXCPM_COMMIT = "300e4260b509066151d623dc9c0aa922cf82232b"
 GPU = os.environ.get("GPU", "L40S")       # 48 GB, enough headroom for batch 2 x 8
 SIZES = ["5", "10", "20", "full"]
+HF_REPO = os.environ.get("HF_REPO", "Eunice-Labs/voice-finetune-lora")   # private; "" to skip
 
 vol = modal.Volume.from_name("voice-finetune", create_if_missing=True)
 V = "/vol"
@@ -75,10 +80,53 @@ def zeroshot():
     sh("python eval/generate.py zeroshot")
 
 
-@app.function(image=voxcpm_image, gpu=GPU, volumes={V: vol}, timeout=3 * 3600)
-def train(size: str):
+def push_checkpoints(size, repo, stop):
+    """Upload each new LoRA checkpoint (weights + config only) while training runs."""
+    import threading
+    from huggingface_hub import HfApi
+
+    api, done = HfApi(), set()
+
+    def sweep():
+        ckpt = pathlib.Path(f"{V}/outputs/lora_{size}/ckpt")
+        for d in sorted(ckpt.glob("step_*")) if ckpt.exists() else []:
+            if d.name in done or not (d / "training_state.json").exists():
+                continue       # training_state.json is written last, so the step is complete
+            api.upload_folder(repo_id=repo, folder_path=str(d), path_in_repo=f"lora_{size}/{d.name}",
+                              allow_patterns=["lora_weights.safetensors", "lora_config.json",
+                                              "training_state.json"],
+                              commit_message=f"lora_{size} {d.name}")
+            done.add(d.name)
+        cfg = pathlib.Path(f"{V}/outputs/lora_{size}/config.yaml")
+        if cfg.exists() and "config" not in done:
+            api.upload_file(path_or_fileobj=str(cfg), path_in_repo=f"lora_{size}/config.yaml", repo_id=repo)
+            done.add("config")
+
+    def loop():
+        while not stop.wait(60):
+            try:
+                sweep()
+            except Exception as e:      # a failed upload must never stop training
+                print("upload failed, will retry:", e, flush=True)
+    t = threading.Thread(target=loop, daemon=True)
+    t.start()
+    return sweep
+
+
+@app.function(image=voxcpm_image, gpu=GPU, volumes={V: vol}, timeout=3 * 3600,
+              secrets=[modal.Secret.from_name("huggingface")])
+def train(size: str, repo: str):
+    import threading
     vol.reload()
-    sh(f"bash gpu/train.sh {size} && python eval/generate.py lora --run outputs/lora_{size} --limit 6")
+    stop = threading.Event()
+    final_sweep = push_checkpoints(size, repo, stop) if repo else None
+    try:
+        sh(f"bash gpu/train.sh {size}")
+    finally:
+        stop.set()
+        if final_sweep:
+            final_sweep()
+    sh(f"python eval/generate.py lora --run outputs/lora_{size} --limit 6")
 
 
 @app.function(image=qwen_image, gpu=GPU, volumes={V: vol}, timeout=3600)
@@ -99,6 +147,16 @@ def score():
     sh("python eval/score.py")
 
 
+@app.function(image=voxcpm_image, secrets=[modal.Secret.from_name("huggingface")])
+def hub_repo(repo: str):
+    from huggingface_hub import HfApi
+    api = HfApi()
+    print("Hugging Face user:", api.whoami()["name"])
+    api.create_repo(repo, private=True, exist_ok=True)
+    if not api.repo_info(repo).private:
+        raise SystemExit(f"{repo} exists and is public; refusing to upload a voice clone to it")
+
+
 def upload():
     """Clips, manifests and held-out audio only. Raw recordings stay on the Mac."""
     with vol.batch_upload(force=True) as b:
@@ -112,6 +170,8 @@ def upload():
 @app.local_entrypoint()
 def main(only: str = ""):
     stages = [only] if only else ["upload", "zeroshot", "bakeoff", "train", "score"]
+    if "train" in stages and HF_REPO:
+        hub_repo.remote(HF_REPO)
     if "upload" in stages:
         upload()
         download.remote()
@@ -121,7 +181,7 @@ def main(only: str = ""):
     if "bakeoff" in stages:
         calls += [bakeoff_qwen.spawn(), bakeoff_zonos.spawn()]
     if "train" in stages:
-        calls += [train.spawn(s) for s in SIZES if (ROOT / f"data/manifests/train_{s}.jsonl").exists()]
+        calls += [train.spawn(s, HF_REPO) for s in SIZES if (ROOT / f"data/manifests/train_{s}.jsonl").exists()]
     errors = []
     for c in calls:          # one stage failing should not throw away the others
         try:
