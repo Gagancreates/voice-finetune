@@ -14,3 +14,7 @@ Scored on 20 new sentences + 3 paragraphs. Likeness = mean(voice, accent), real 
 
 Pacing slightly raises the accent score at every checkpoint and leaves voice unchanged.
 Blind page: outputs/blind_page3, key in outputs/runs/run3/blind_key.json.
+
+## gagan's blind ratings (two samples, average)
+Run 2 s1000 paced 8.5 · Run 3 s1500 paced 8.5 · Qwen3 + clip 7.5 · Run 3 s1250 paced 7.5 · Run 2 s1000 natural 7 · Run 3 s2000 paced 7.
+Pacing to 3.2 added 1.5 points to the same model. New default: run 3 s1500 + pace 3.2 (tied by ear, ahead on auto-eval).
