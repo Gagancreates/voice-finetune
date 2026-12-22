@@ -158,19 +158,34 @@ def hub_repo(repo: str):
 
 
 def upload():
-    """Clips, manifests and held-out audio only. Raw recordings stay on the Mac."""
-    with vol.batch_upload(force=True) as b:
-        for d in ("data/clips", "data/manifests", "data/heldout"):
-            for f in (ROOT / d).iterdir():
-                if f.suffix in (".wav", ".jsonl", ".json"):
-                    b.put_file(f, f"/{d}/{f.name}")
-    print("uploaded data")
+    """Clips, manifests and held-out audio only. Raw recordings stay on the Mac.
+    Small batches with retries and progress, since one big batch stalled on a home connection."""
+    import time
+    files = [(f, f"/{d}/{f.name}") for d in ("data/clips", "data/manifests", "data/heldout")
+             for f in sorted((ROOT / d).iterdir()) if f.suffix in (".wav", ".jsonl", ".json")]
+    total, sent = sum(f.stat().st_size for f, _ in files), 0
+    for i in range(0, len(files), 15):
+        chunk = files[i:i + 15]
+        for attempt in range(4):
+            try:
+                with vol.batch_upload(force=True) as b:
+                    for f, dst in chunk:
+                        b.put_file(f, dst)
+                break
+            except Exception as e:
+                print(f"batch {i // 15} failed ({e!r}), retrying", flush=True)
+                time.sleep(5 * (attempt + 1))
+        else:
+            raise SystemExit("upload kept failing")
+        sent += sum(f.stat().st_size for f, _ in chunk)
+        print(f"uploaded {sent / 1e6:.0f} of {total / 1e6:.0f} MB", flush=True)
+    print("uploaded data", flush=True)
 
 
 @app.function(image=voxcpm_image, timeout=8 * 3600)
 def pipeline(stages: list, sizes: list, repo: str):
     """Runs on Modal, so the Mac can sleep once the data is uploaded."""
-    if "upload" in stages:
+    if "upload" in stages or "download" in stages:
         download.remote()
     if "train" in stages and repo:
         hub_repo.remote(repo)
@@ -195,8 +210,11 @@ def pipeline(stages: list, sizes: list, repo: str):
 
 
 @app.local_entrypoint()
-def main(only: str = ""):
+def main(only: str = "", skip_upload: bool = False):
     stages = [only] if only else ["upload", "zeroshot", "bakeoff", "train", "score"]
+    if skip_upload and "upload" in stages:
+        stages.remove("upload")
+        stages.insert(0, "download")
     if "upload" in stages:
         upload()
     sizes = [s for s in SIZES if (ROOT / f"data/manifests/train_{s}.jsonl").exists()]
