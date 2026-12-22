@@ -1,6 +1,6 @@
 """Run the whole experiment on Modal.
 
-  modal run modal/app.py                  upload data, zero-shot, 4 LoRAs, bake-off, scores
+  modal run --detach modal/app.py         upload data, zero-shot, 4 LoRAs, bake-off, scores
   modal run modal/app.py --only zeroshot  one stage: upload, zeroshot, bakeoff, train, score
   modal volume get voice-finetune outputs ./outputs    copy results back
 
@@ -37,7 +37,7 @@ def with_code(image):
 base = modal.Image.debian_slim(python_version="3.11").apt_install("ffmpeg", "git").env(
     {"HF_HOME": f"{V}/hf", "HF_XET_HIGH_PERFORMANCE": "1"})
 voxcpm_image = with_code(
-    base.uv_pip_install(requirements=str(ROOT / "modal/voxcpm-requirements.txt"))
+    base.uv_pip_install(requirements=[str(ROOT / "modal/voxcpm-requirements.txt")])
     .run_commands(f"git clone https://github.com/OpenBMB/VoxCPM.git /VoxCPM && git -C /VoxCPM checkout {VOXCPM_COMMIT}",
                   "pip install --no-deps -e /VoxCPM")
 )
@@ -167,28 +167,38 @@ def upload():
     print("uploaded data")
 
 
+@app.function(image=voxcpm_image, timeout=8 * 3600)
+def pipeline(stages: list, sizes: list, repo: str):
+    """Runs on Modal, so the Mac can sleep once the data is uploaded."""
+    if "upload" in stages:
+        download.remote()
+    if "train" in stages and repo:
+        hub_repo.remote(repo)
+    calls = []
+    if "zeroshot" in stages:
+        calls.append(("zeroshot", zeroshot.spawn()))
+    if "bakeoff" in stages:
+        calls += [("qwen", bakeoff_qwen.spawn()), ("zonos", bakeoff_zonos.spawn())]
+    if "train" in stages:
+        calls += [(f"lora_{s}", train.spawn(s, repo)) for s in sizes]
+    failed = []
+    for name, c in calls:          # one stage failing should not throw away the others
+        try:
+            c.get()
+            print("finished", name, flush=True)
+        except Exception as e:
+            failed.append(name)
+            print("FAILED", name, repr(e), flush=True)
+    if "score" in stages:
+        score.remote()
+    print("done" if not failed else f"failed: {failed}")
+
+
 @app.local_entrypoint()
 def main(only: str = ""):
     stages = [only] if only else ["upload", "zeroshot", "bakeoff", "train", "score"]
-    if "train" in stages and HF_REPO:
-        hub_repo.remote(HF_REPO)
     if "upload" in stages:
         upload()
-        download.remote()
-    calls = []
-    if "zeroshot" in stages:
-        calls.append(zeroshot.spawn())
-    if "bakeoff" in stages:
-        calls += [bakeoff_qwen.spawn(), bakeoff_zonos.spawn()]
-    if "train" in stages:
-        calls += [train.spawn(s, HF_REPO) for s in SIZES if (ROOT / f"data/manifests/train_{s}.jsonl").exists()]
-    errors = []
-    for c in calls:          # one stage failing should not throw away the others
-        try:
-            c.get()
-        except Exception as e:
-            errors.append(e)
-            print("FAILED:", repr(e))
-    if "score" in stages:
-        score.remote()
-    print("done" if not errors else f"{len(errors)} stage(s) failed, see above")
+    sizes = [s for s in SIZES if (ROOT / f"data/manifests/train_{s}.jsonl").exists()]
+    call = pipeline.spawn(stages, sizes, HF_REPO)
+    print(f"Started on Modal ({call.object_id}). With --detach the Mac can sleep now.")
