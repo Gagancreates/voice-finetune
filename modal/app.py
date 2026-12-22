@@ -47,6 +47,11 @@ zonos_image = with_code(modal.Image.debian_slim(python_version="3.12").apt_insta
                         .env({"HF_HOME": f"{V}/hf"})
                         .uv_pip_install("git+https://github.com/huggingface/transformers", "zyphra-textnorm",
                                         "torch", "torchaudio", "accelerate", "soundfile", "librosa"))
+judge_image = with_code(modal.Image.debian_slim(python_version="3.11").apt_install("ffmpeg", "git")
+                        .env({"HF_HOME": f"{V}/hf"})
+                        .uv_pip_install("torch==2.8.0", "torchaudio==2.8.0", "transformers==5.3.0", "accelerate",
+                                        "speechbrain==1.1.2", "librosa", "soundfile", "numpy<2.3")
+                        .uv_pip_install("git+https://github.com/sarulab-speech/UTMOSv2.git"))
 app = modal.App("voice-finetune")
 
 
@@ -115,24 +120,31 @@ def push_checkpoints(size, repo, stop):
 
 @app.function(image=voxcpm_image, gpu=GPU, volumes={V: vol}, timeout=3 * 3600,
               secrets=[modal.Secret.from_name("huggingface")])
-def train(size: str, repo: str):
+def train(size: str, repo: str, conf: str = "conf/lora.yaml", gen: str = "--limit 6",
+          samples: str = "outputs/samples"):
     import threading
     vol.reload()
     stop = threading.Event()
     final_sweep = push_checkpoints(size, repo, stop) if repo else None
     try:
-        sh(f"bash gpu/train.sh {size}")
+        sh(f"bash gpu/train.sh {size}", CONF=conf)
     finally:
         stop.set()
         if final_sweep:
             final_sweep()
-    sh(f"python eval/generate.py lora --run outputs/lora_{size} --limit 6")
+    sh(f"python eval/generate.py lora --run outputs/lora_{size} {gen}", SAMPLES=samples)
+
+
+@app.function(image=voxcpm_image, gpu=GPU, volumes={V: vol}, timeout=3600)
+def gen_lora(args: str, samples: str):
+    vol.reload()
+    sh(f"python eval/generate.py lora {args}", SAMPLES=samples)
 
 
 @app.function(image=qwen_image, gpu=GPU, volumes={V: vol}, timeout=3600)
-def bakeoff_qwen():
+def bakeoff_qwen(samples: str = "outputs/samples"):
     vol.reload()
-    sh("python eval/bakeoff.py qwen")
+    sh("python eval/bakeoff.py qwen", SAMPLES=samples)
 
 
 @app.function(image=zonos_image, gpu=GPU, volumes={V: vol}, timeout=3600)
@@ -145,6 +157,36 @@ def bakeoff_zonos():
 def score():
     vol.reload()
     sh("python eval/score.py")
+
+
+@app.function(image=judge_image, gpu="L4", volumes={V: vol}, timeout=3600)
+def judge(args: str = "", samples: str = "outputs/samples"):
+    vol.reload()
+    sh(f"python eval/judge.py {args}", SAMPLES=samples)
+
+
+R2 = "outputs/samples_r2"
+
+
+@app.function(image=voxcpm_image, timeout=10 * 3600)
+def run2(repo: str):
+    """No-reference LoRAs on 10 and 23 min, scored on the 20 never-spoken sentences against
+    gagan's real voice, beside run 1's anchors (A: LoRA 10 min + clip, C: Qwen3 + clip, F: LoRA no clip)."""
+    calls = [(f"lora_{s}", train.spawn(s, repo, "conf/lora_run2.yaml", "--new-only --noref-only", R2))
+             for s in ("10_noref", "full_noref")]
+    calls += [("anchor A", gen_lora.spawn("--run outputs/lora_10 --steps 300 --new-only --ref-only", R2)),
+              ("anchor F", gen_lora.spawn("--run outputs/lora_full --steps 300 --new-only --noref-only", R2)),
+              ("anchor C", bakeoff_qwen.spawn(R2))]
+    failed = []
+    for name, c in calls:
+        try:
+            c.get()
+            print("finished", name, flush=True)
+        except Exception as e:
+            failed.append(name)
+            print("FAILED", name, repr(e), flush=True)
+    judge.remote(f"--items new_ --out {R2}/judge.json", R2)
+    print("done" if not failed else f"failed: {failed}")
 
 
 @app.function(image=voxcpm_image, secrets=[modal.Secret.from_name("huggingface")])
@@ -207,6 +249,16 @@ def pipeline(stages: list, sizes: list, repo: str):
     if "score" in stages:
         score.remote()
     print("done" if not failed else f"failed: {failed}")
+
+
+@app.local_entrypoint()
+def second():
+    """modal run --detach modal/app.py::second"""
+    for s in ("10_noref", "full_noref"):
+        with vol.batch_upload(force=True) as b:
+            b.put_file(ROOT / f"data/manifests/train_{s}.jsonl", f"/data/manifests/train_{s}.jsonl")
+    call = run2.spawn(HF_REPO)
+    print(f"Started run 2 on Modal ({call.object_id}). The Mac can sleep now.")
 
 
 @app.local_entrypoint()

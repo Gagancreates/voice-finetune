@@ -1,0 +1,8 @@
+Okay, so I looked at it again this morning, and I think we've been solving the wrong problem.
+Wait, are you telling me it was working the whole time?
+Honestly, I don't know. Give me a day, and I'll come back with a proper answer.
+We cut the training time from forty minutes to about six, and the results are basically the same.
+Can you send me the link before the meeting starts? I can't find it anywhere.
+That's amazing! I really didn't think we'd get it done this week.
+The thing about good tools is that you stop noticing them, and that's exactly when you know they're working.
+Um, let me think. Maybe we try the smaller model first, and only scale up if we have to.

@@ -34,8 +34,13 @@ def main():
     ap.add_argument("--steps", type=int, nargs="*")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--model", default="models/VoxCPM2")
+    ap.add_argument("--new-only", action="store_true", help="only the never-spoken sentences")
+    ap.add_argument("--noref-only", action="store_true")
+    ap.add_argument("--ref-only", action="store_true")
     a = ap.parse_args()
     ref, todo = reference(), items(a.limit)
+    if a.new_only:
+        todo = [t for t in items() if t[0].startswith("new_")][:a.limit]
     if a.mode == "zeroshot":
         model = VoxCPM.from_pretrained(a.model, load_denoiser=False, optimize=False)
         run(model, "zeroshot_ref", todo, reference_wav_path=ref["audio"])
@@ -56,8 +61,10 @@ def main():
         if skipped:
             raise SystemExit(f"{c}: {len(skipped)} LoRA weights did not load")
         name = f"{a.run.name}_s{int(c.name.split('_')[1]):04d}"
-        run(model, name, todo)
-        run(model, name + "_ref", todo, reference_wav_path=ref["audio"])
+        if not a.ref_only:
+            run(model, name, todo)
+        if not a.noref_only:
+            run(model, name + "_ref", todo, reference_wav_path=ref["audio"])
 
 
 if __name__ == "__main__":
