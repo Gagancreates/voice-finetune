@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cut a recording into 3-15 s speech clips (16 kHz mono WAV, the VoxCPM2 encoder rate).
+"""Cut a recording into 3-15 s speech clips (48 kHz mono WAV, at the recording's full quality).
 
 usage: make_clips.py data/raw/foo.m4a data/clips
 
@@ -12,7 +12,9 @@ import argparse, json, pathlib, re, subprocess, wave
 
 import numpy as np
 
-SR, HOP = 16000, 320            # 20 ms frames
+SR, HOP = 16000, 320            # analysis rate, 20 ms frames
+OUT_SR = 48000                  # clips keep full quality; VoxCPM2's loader resamples to 16 kHz itself
+K = OUT_SR // SR
 MIN_REGION, MIN_PAUSE = 0.2, 0.3
 MERGE_GAP = 1.2
 MIN_LEN, MAX_LEN = 3.0, 15.0
@@ -21,8 +23,8 @@ PAD = 0.15                      # the docs want trailing silence < 0.5 s
 TARGET_LUFS, PEAK_CEIL = -23.0, 0.89
 
 
-def load(path):
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(SR),
+def load(path, sr=SR):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(sr),
                           "-f", "f32le", "-"], capture_output=True, check=True).stdout
     return np.frombuffer(raw, np.float32)
 
@@ -89,6 +91,7 @@ def cut(src, outdir, squeeze=False):
     out, stem = pathlib.Path(outdir), pathlib.Path(src).stem
     out.mkdir(parents=True, exist_ok=True)
     x = load(src)
+    hq = load(src, OUT_SR)
     db = frame_db(x)
     segs, pad = segment(db), int(PAD * SR)
     gain = 10 ** ((TARGET_LUFS - loudness(src)) / 20)
@@ -109,8 +112,8 @@ def cut(src, outdir, squeeze=False):
             groups.append([(s, e)])
     rows, short = [], 0.0
     for g in groups:
-        clip = np.concatenate([x[s:e] for s, e in g]) * gain
-        dur = len(clip) / SR
+        clip = np.concatenate([hq[s * K:e * K] for s, e in g]) * gain
+        dur = len(clip) / OUT_SR
         if dur < MIN_LEN:
             short += dur
             continue
@@ -119,8 +122,9 @@ def cut(src, outdir, squeeze=False):
             clip = clip * (PEAK_CEIL / peak)
         path = out / f"{stem}_{len(rows):03d}.wav"
         with wave.open(str(path), "wb") as w:
-            w.setparams((1, 2, SR, 0, "NONE", ""))
-            w.writeframes((clip * 32767).astype("<i2").tobytes())
+            w.setparams((1, 3, OUT_SR, 0, "NONE", ""))
+            pcm = np.round(clip * 8388607).astype("<i4")      # 24-bit
+            w.writeframes(pcm.view(np.uint8).reshape(-1, 4)[:, :3].tobytes())
         row = {"audio": str(path), "start": round(g[0][0] / SR, 3), "duration": round(dur, 3)}
         if len(g) > 1:
             row["joined"] = len(g)
