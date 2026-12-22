@@ -19,3 +19,7 @@ outputs/
 VoxCPM/
 .venv*/
 .DS_Store
+*.aif
+*.aiff
+*.aifc
+*.caf

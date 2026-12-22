@@ -18,7 +18,7 @@ import argparse, json, os, pathlib, random, re, subprocess, sys
 from make_clips import cut
 from transcribe import transcribe
 
-EXT = {".m4a", ".wav", ".mov", ".mp4", ".aac", ".flac", ".qta", ".mp3"}
+EXT = {".m4a", ".wav", ".mov", ".mp4", ".aac", ".flac", ".qta", ".mp3", ".aif", ".aiff", ".aifc", ".caf"}
 SIZES = (5, 10, 20)
 REF_SHARE = 0.4          # the docs recommend 30-50% of rows with ref_audio
 
