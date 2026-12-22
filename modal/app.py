@@ -261,9 +261,9 @@ def pipeline(stages: list, sizes: list, repo: str):
 
 
 @app.local_entrypoint()
-def speak(file: str, name: str = "test"):
-    """modal run modal/app.py::speak --file data/say/test.txt --name test"""
-    say.remote((ROOT / file).read_text(), name)
+def speak(file: str, name: str = "test", lora: str = "outputs/lora_full_noref/ckpt/step_0000500"):
+    """modal run modal/app.py::speak --file data/say/test.txt --name test [--lora ...]"""
+    say.remote((ROOT / file).read_text(), name, lora)
 
 
 @app.local_entrypoint()
