@@ -101,3 +101,17 @@ class Voice:
 def main(text: str, out: str = "out.wav", variant: str = "1000", wps: float = 3.2):
     pathlib.Path(out).write_bytes(Voice().speak.remote(text, variant, wps))
     print("wrote", out)
+
+
+@app.local_entrypoint()
+def takes(lines: str, out: str, seeds: str = "1,2,3,4,5,6", variant: str = "1000", wps: float = 0.0,
+          prefix: str = "", first: int = 1):
+    """Several takes per line: lines is a TSV of id<TAB>text; writes <out>/vid_<id>_<n>.wav.
+    prefix is put in front of the text (VoxCPM2 reads a leading "(...)" as a style instruction)."""
+    rows = [r.split("\t", 1) for r in pathlib.Path(lines).read_text().splitlines() if r.strip()]
+    jobs = [(i, t, int(s), first + k) for i, t in rows for k, s in enumerate(seeds.split(","))]
+    pathlib.Path(out).mkdir(parents=True, exist_ok=True)
+    res = Voice().speak.starmap([(prefix + t, variant, wps, s) for _, t, s, _ in jobs])
+    for (i, _, _, n), audio in zip(jobs, res):
+        pathlib.Path(out, f"vid_{i}_{n}.wav").write_bytes(audio)
+    print("wrote", len(jobs), "takes to", out)
